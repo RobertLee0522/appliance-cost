@@ -176,6 +176,21 @@
   .progress-fill.warn { background:linear-gradient(90deg,#e0a339,var(--amber)); }
   .progress-fill.over { background:linear-gradient(90deg,#c94848,var(--red)); }
   .progress-labels { display:flex; justify-content:space-between; font-size:12px; font-weight:500; color:var(--text2); margin-top:8px; }
+  /* 三段式進度條：已付（綠）＋待付尾款（橘）＋還沒買（淡橘），寬度以預算與總支出較大者為 100% */
+  .seg-track { position:relative; display:flex; overflow:visible; }
+  .seg-track .seg { height:100%; transition:width .4s ease; }
+  .seg-track .seg:first-child { border-radius:999px 0 0 999px; }
+  .seg-paid   { background:linear-gradient(90deg,var(--teal2),var(--teal)); }
+  .seg-owe    { background:var(--amber); }
+  .seg-notyet { background:repeating-linear-gradient(45deg, color-mix(in srgb,var(--amber) 45%,transparent) 0 4px, color-mix(in srgb,var(--amber) 22%,transparent) 4px 8px); }
+  .budget-mark { position:absolute; top:-4px; bottom:-4px; width:2px; margin-left:-1px; background:var(--red); border-radius:2px; display:none; }
+  .budget-mark.show { display:block; }
+  .progress-labels { flex-wrap:wrap; gap:4px 14px; }
+  .seg-legend { display:flex; flex-wrap:wrap; gap:4px 12px; }
+  .seg-legend i { display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:4px; vertical-align:-1px; }
+  .seg-legend b { color:var(--text); font-weight:650; font-variant-numeric:tabular-nums; }
+  #pctRight.over { color:var(--red); font-weight:650; }
+  .metric-sub { margin-top:4px; font-size:11px; color:var(--text3); line-height:1.45; font-variant-numeric:tabular-nums; }
 
   /* table */
   .table-card { overflow:hidden; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }
@@ -318,6 +333,9 @@
   th.sorted.asc .sort-ind::before { content:'▲'; }
   th.sorted.desc .sort-ind::before { content:'▼'; }
   /* 採購表「還要付」欄 */
+  .tf-link { color:inherit; text-decoration:none; }
+  .tf-link:hover { color:var(--text); text-decoration:underline; }
+  .stat-note { font-size:11px; color:var(--text3); white-space:nowrap; }
   .owe-cell { display:flex; flex-direction:column; align-items:flex-end; gap:2px; padding:8px 12px; text-align:right; font-variant-numeric:tabular-nums; }
   .owe-cell:empty { padding:0; }
   .owe-val { font-size:14px; font-weight:700; white-space:nowrap; }
@@ -662,9 +680,9 @@
 
   <!-- Metrics 採購 -->
   <div class="metrics">
-    <div class="card metric-card"><div class="metric-icon">💰</div><div class="metric-label">採購預算</div><div class="metric-val" id="mBudget">NT$500,000</div></div>
-    <div class="card metric-card"><div class="metric-icon">🛍️</div><div class="metric-label">採購表合計</div><div class="metric-val" id="mSpent">NT$0</div></div>
-    <div class="card metric-card"><div class="metric-icon">✅</div><div class="metric-label">採購表剩餘（不含額外支出）</div><div class="metric-val safe" id="mRemain">NT$500,000</div></div>
+    <div class="card metric-card"><div class="metric-icon">💰</div><div class="metric-label">預算</div><div class="metric-val" id="mBudget">NT$500,000</div></div>
+    <div class="card metric-card"><div class="metric-icon">🛍️</div><div class="metric-label">預計總支出（含採購表外）</div><div class="metric-val" id="mSpent">NT$0</div><div class="metric-sub" id="mSpentSub"></div></div>
+    <div class="card metric-card"><div class="metric-icon" id="mRemainIcon">✅</div><div class="metric-label" id="mRemainLabel">預算剩餘</div><div class="metric-val safe" id="mRemain">NT$500,000</div><div class="metric-sub" id="mRemainSub"></div></div>
   </div>
 
   <!-- Metrics 年費 -->
@@ -681,15 +699,21 @@
     </div>
     <div class="card metric-card acc-amber">
       <div class="metric-icon">📊</div>
-      <div class="metric-label">10年總花費（採購＋年費）</div>
+      <div class="metric-label">10年總花費（全部支出＋年費）</div>
       <div class="metric-val" id="mTen" style="color:var(--text2);font-size:17px;">NT$0</div>
     </div>
   </div>
 
   <!-- Progress -->
   <div class="card progress-card">
-    <div class="progress-track"><div class="progress-fill" id="progressBar" style="width:0%"></div></div>
-    <div class="progress-labels"><span id="pctLeft">使用 0%</span><span id="pctRight">剩餘 100%</span></div>
+    <div class="progress-track seg-track" id="progressBar">
+      <div class="seg seg-paid"></div><div class="seg seg-owe"></div><div class="seg seg-notyet"></div>
+      <div class="budget-mark" title="預算線"></div>
+    </div>
+    <div class="progress-labels">
+      <span class="seg-legend" id="pctLeft"></span>
+      <span id="pctRight">剩餘 100%</span>
+    </div>
   </div>
 
   <!-- Table -->
@@ -712,6 +736,7 @@
         <div class="stat-inline">
           <span>採購表還要付</span>
           <span id="rowOweTotal" class="money c-owe">NT$0</span>
+          <span class="stat-note" id="rowOweOutNote"></span>
         </div>
         <button class="btn primary" id="addBtn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -738,9 +763,15 @@
       <tbody id="tableBody"></tbody>
       <tfoot>
         <tr>
-          <td colspan="5"><div class="tf-label">採購合計</div></td>
+          <td colspan="5"><div class="tf-label">採購合計（採購表單價）</div></td>
           <td><div class="tf-total" id="totalCell">NT$0</div></td>
           <td><div class="tf-total c-owe" id="rowOweTotalCell">NT$0</div><div class="owe-sub" id="rowOweTotalSub"></div></td>
+          <td colspan="3"></td>
+        </tr>
+        <tr>
+          <td colspan="5"><div class="tf-label"><a href="#sec-done" class="tf-link" id="outLabel">＋ 採購表外支出（在已購買清單）</a><div class="owe-sub" id="outNames" style="padding:2px 0 0;text-align:left;white-space:normal;"></div></div></td>
+          <td><div class="tf-total" id="outCostCell">NT$0</div></td>
+          <td><div class="tf-total c-owe" id="outOweCell">NT$0</div></td>
           <td colspan="3"></td>
         </tr>
         <tr>
@@ -751,7 +782,7 @@
           <td colspan="2"></td>
         </tr>
         <tr style="background:var(--teal-light);">
-          <td colspan="5"><div class="tf-label" style="color:var(--teal-dark);">採購表剩餘預算</div></td>
+          <td colspan="5"><div class="tf-label" style="color:var(--teal-dark);" id="remainLabel">預算剩餘（扣掉全部支出，含採購表外）</div></td>
           <td><div class="tf-total" id="remainCell" style="color:var(--teal-dark);">NT$0</div></td>
           <td colspan="4"></td>
         </tr>
@@ -1008,7 +1039,7 @@ function doPost(e) {
 </div>
 
 <script>
-const APP_VERSION = 'v3.8';
+const APP_VERSION = 'v3.9';
 document.getElementById('appVersion').textContent = APP_VERSION;
 const LS = { ROWS:'ar-v3', BUDGET:'ab-v3' };
 const BASE = 'https://jsonblob.com/api/jsonBlob';
@@ -1182,36 +1213,67 @@ function load() {
 const getTotal       = () => rows.reduce((s,r)=>s+(parseFloat(r.qty)||0)*(parseFloat(r.price)||0),0);
 const getAnnualTotal = () => rows.reduce((s,r)=>s+(parseFloat(r.annualCost)||0),0);
 
-function updateTotals() {
-  const total=getTotal(), remain=budget-total;
-  const annual=getAnnualTotal();
-  const pct = budget>0 ? Math.min(100,(total/budget)*100) : 0;
+/* 預算卡片、進度條、採購表下方的剩餘預算：一律用「全部支出」計算，
+   也就是採購表（已買的用實際成交價、還沒買的用單價估算）＋ 已購買清單裡採購表外的支出，
+   跟頁首大數字同一套算法，不會只看採購表而少算已經買的東西。 */
+function updateBudgetSummary(){
+  const s=getSpendBreakdown();
+  const remain=budget-s.grand;
+  const pct = budget>0 ? s.grand/budget*100 : 0;
 
   document.getElementById('mBudget').textContent = fmt(budget);
-  document.getElementById('mSpent').textContent  = fmt(total);
+  document.getElementById('mSpent').textContent  = fmt(s.grand);
+  document.getElementById('mSpentSub').textContent = '採購表 '+fmt(s.inCost)+' ＋ 採購表外 '+fmt(s.outCost);
   const re=document.getElementById('mRemain');
-  if(remain<0)    { re.className='metric-val over'; re.textContent='超出 '+fmt(Math.abs(remain)); }
-  else if(pct>=80){ re.className='metric-val warn'; re.textContent=fmt(remain); }
-  else            { re.className='metric-val safe'; re.textContent=fmt(remain); }
+  document.getElementById('mRemainLabel').textContent = remain<0 ? '超出預算' : '預算剩餘';
+  document.getElementById('mRemainIcon').textContent  = remain<0 ? '⚠️' : '✅';
+  re.textContent = fmt(Math.abs(remain));
+  re.className = 'metric-val '+(remain<0?'over':pct>=80?'warn':'safe');
+  document.getElementById('mRemainSub').textContent = '已付 '+fmt(s.paid)+' · 還要付 '+fmt(s.willPay);
 
+  /* 三段進度條 */
+  const base=Math.max(budget, s.grand, 1);
   const bar=document.getElementById('progressBar');
-  bar.style.width=pct.toFixed(1)+'%';
-  bar.className='progress-fill'+(pct>=100?' over':pct>=80?' warn':'');
-  document.getElementById('pctLeft').textContent  = '採購表使用預算 '+Math.round(pct)+'%';
-  document.getElementById('pctRight').textContent = remain>=0?'剩餘 '+Math.round(100-pct)+'%':'超出預算';
+  const w=v=>(Math.max(0,v)/base*100).toFixed(2)+'%';
+  bar.querySelector('.seg-paid').style.width   = w(s.paid);
+  bar.querySelector('.seg-owe').style.width    = w(s.toPay);
+  bar.querySelector('.seg-notyet').style.width = w(s.notYet);
+  const mark=bar.querySelector('.budget-mark');
+  mark.classList.toggle('show', s.grand>budget && budget>0);
+  mark.style.left=w(budget);
+  document.getElementById('pctLeft').innerHTML =
+      `<span><i style="background:var(--teal)"></i>已付 <b>${fmt(s.paid)}</b></span>`
+    + `<span><i style="background:var(--amber)"></i>待付尾款 <b>${fmt(s.toPay)}</b></span>`
+    + `<span><i style="background:color-mix(in srgb,var(--amber) 35%,transparent)"></i>還沒買（估）<b>${fmt(s.notYet)}</b></span>`;
+  const pr=document.getElementById('pctRight');
+  pr.textContent = remain>=0 ? '已用預算 '+Math.round(pct)+'%，還剩 '+fmt(remain) : '預算用了 '+Math.round(pct)+'%，超出 '+fmt(-remain);
+  pr.classList.toggle('over', remain<0);
+
+  /* 採購表下方：採購表外支出、扣掉全部支出後的剩餘預算 */
+  document.getElementById('outLabel').textContent = '＋ 採購表外支出（已購買清單 '+s.outCount+' 筆）';
+  document.getElementById('outNames').textContent = s.outNames.join('、');
+  document.getElementById('outCostCell').textContent = fmt(s.outCost);
+  document.getElementById('outOweCell').textContent  = s.toPayOut>0 ? signed('−',s.toPayOut) : '✓ 都付清了';
+  const remCell=document.getElementById('remainCell');
+  remCell.textContent = remain>=0 ? fmt(remain) : '超出 '+fmt(-remain);
+  remCell.style.color = remain<0 ? 'var(--red)' : 'var(--teal-dark)';
+  document.getElementById('remainLabel').style.color = remain<0 ? 'var(--red)' : 'var(--teal-dark)';
+  document.getElementById('rowOweOutNote').textContent = s.toPayOut>0 ? '（採購表外另有 '+fmt(s.toPayOut)+'）' : '';
+
+  /* 10 年總花費：全部支出＋每年花費×10 */
+  document.getElementById('mTen').textContent = fmt(s.grand + getAnnualTotal()*10);
+}
+
+function updateTotals() {
+  const total=getTotal();
+  const annual=getAnnualTotal();
 
   document.getElementById('totalCell').textContent       = fmt(total);
   document.getElementById('annualTotalCell').textContent = fmt(annual);
 
-  /* 採購剩餘 */
-  const remCell = document.getElementById('remainCell');
-  remCell.textContent = remain>=0 ? fmt(remain) : '超出 '+fmt(Math.abs(remain));
-  remCell.style.color = remain<0 ? 'var(--red)' : 'var(--teal-dark)';
-
   /* 年費卡片 */
   document.getElementById('mAnnual').textContent  = fmt(annual);
   document.getElementById('mMonthly').textContent = fmt(annual/12);
-  document.getElementById('mTen').textContent     = fmt(total + annual*10);
 
   /* 逐列更新小計（不重建 DOM） */
   rows.forEach(r=>{
@@ -2066,11 +2128,11 @@ function updatePurchaseTotals(){
   /* 採購表外（額外支出）的筆數與金額 */
   let extra=0, extraCount=0;
   purchases.forEach(p=>{
-    if(isExtraPurchase(p)){ extra+=(parseFloat(p.qty)||0)*(parseFloat(p.price)||0); extraCount++; }
+    if(isExtraPurchase(p)){ extra+=netPaid(p)+Math.max(0, owedOf(p)); extraCount++; }   /* 實際花費：扣掉退費、加上加收 */
   });
   const note=document.getElementById('purchaseExtraNote');
   if(note) note.innerHTML = extraCount
-    ? '<br><span style="color:var(--amber-dark);font-weight:600;">其中 '+extraCount+' 筆採購表沒有（額外支出 '+fmt(extra)+'），已計入上方總花費。</span>'
+    ? '<br><span style="color:var(--amber-dark);font-weight:600;">其中 '+extraCount+' 筆採購表沒有（實際花費 '+fmt(extra)+'），已計入上方總花費與預算。</span>'
     : '';
 
   updateHero();
@@ -2101,12 +2163,16 @@ function getSpendBreakdown(){
   const boughtIds=new Set();
   let boughtTotal=0, paid=0, toPay=0;
   let toPayIn=0, toPayInCount=0, toPayOut=0, toPayOutNames=[];
+  let inCost=0, outCost=0, outCount=0, outNames=[];  /* 實際花費（已付淨額＋尾款），分採購表內／外 */
   purchases.forEach(p=>{
     boughtTotal += (parseFloat(p.qty)||0)*(parseFloat(p.price)||0);
     paid        += netPaid(p);
     const owe=Math.max(0, owedOf(p));               /* 逐筆算尾款，付超過的那筆不會抵掉別筆 */
     toPay       += owe;
     const rid=purchaseRowId(p); if(rid) boughtIds.add(rid);
+    const cost=netPaid(p)+owe;
+    if(rid) inCost+=cost;
+    else if(cost || normName(p.name)){ outCost+=cost; outCount++; outNames.push(shortName(p.name)); }
     if(owe>0){
       if(rid){ toPayIn+=owe; toPayInCount++; }
       else   { toPayOut+=owe; toPayOutNames.push(shortName(p.name)); }
@@ -2128,8 +2194,9 @@ function getSpendBreakdown(){
     extraCount++;
   });
 
+  inCost += notYet;                                 /* 採購表＝已買的實際花費＋還沒買的估算 */
   return { paid, boughtTotal, toPay, notYet, notYetCount, extra, extraCount,
-           toPayIn, toPayInCount, toPayOut, toPayOutNames,
+           toPayIn, toPayInCount, toPayOut, toPayOutNames, inCost, outCost, outCount, outNames,
            willPay: toPay+notYet, grand: paid+toPay+notYet };
 }
 
@@ -2316,6 +2383,8 @@ function updateHero(){
   const diffEl = document.getElementById('heroDiff');
   diffEl.className   = diff>=0 ? 'ok' : 'over';
   diffEl.innerHTML   = diff>=0 ? '預算還剩 <b>'+fmt(diff)+'</b>' : '超出預算 <b>'+fmt(-diff)+'</b>';
+
+  updateBudgetSummary();
 }
 
 function buildPurchaseTable(){
