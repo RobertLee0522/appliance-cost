@@ -133,6 +133,10 @@
   .sync-status.loading { color:var(--amber-dark); background:var(--amber-light); }
   .sync-status.ok      { color:var(--teal-dark); background:var(--teal-light); }
   .sync-status.err     { color:var(--red); background:var(--red-light); }
+  .sync-meta { margin-top:8px; font-size:11.5px; color:var(--text2); line-height:1.7; display:flex; flex-wrap:wrap; gap:2px 14px; }
+  .sync-meta:empty { display:none; }
+  .sync-meta b { color:var(--text); font-weight:650; font-variant-numeric:tabular-nums; }
+  .sync-meta .ago { color:var(--text3); }
   .sync-settings { margin-top:14px; display:none; flex-direction:column; gap:10px; border-top:0.5px solid var(--border); padding-top:14px; }
   .sync-settings.open { display:flex; }
   .sync-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
@@ -919,6 +923,7 @@
         <button class="btn" id="syncSettingsToggle">⚙ 設定</button>
       </div>
     </div>
+    <div class="sync-meta" id="syncMeta"></div>
 
     <div class="sync-settings" id="syncSettings">
       <div class="sync-hint">
@@ -991,6 +996,7 @@ function doPost(e) {
             複製網址
           </button>
         </div>
+        <div class="sync-meta" id="gsSyncMeta"></div>
       </div>
     </div>
   </div>
@@ -1039,7 +1045,7 @@ function doPost(e) {
 </div>
 
 <script>
-const APP_VERSION = 'v3.9';
+const APP_VERSION = 'v3.10';
 document.getElementById('appVersion').textContent = APP_VERSION;
 const LS = { ROWS:'ar-v3', BUDGET:'ab-v3' };
 const BASE = 'https://jsonblob.com/api/jsonBlob';
@@ -1518,6 +1524,54 @@ document.getElementById('budgetInput').addEventListener('input',e=>{
   budget=parseFloat(e.target.value)||0; updateTotals(); persist();
 });
 
+/* ══ 同步時間 ══
+   上傳時把當下時間（savedAt）寫進雲端資料，下載時就知道拿到的是哪個時間點的版本。
+   每台裝置也各自記住自己「上次上傳／上次下載」的時間，顯示在同步區塊。 */
+const fmtDateTime = iso => {
+  const d=new Date(iso); if(!iso||isNaN(d)) return '';
+  return d.toLocaleString('zh-TW',{ year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
+};
+function timeAgo(iso){
+  const min=Math.round((Date.now()-new Date(iso).getTime())/60000);
+  if(min<1) return '剛剛';
+  if(min<60) return min+' 分鐘前';
+  const h=Math.round(min/60); if(h<24) return h+' 小時前';
+  return Math.round(h/24)+' 天前';
+}
+const whenHtml = iso => `<b>${fmtDateTime(iso)}</b> <span class="ago">（${timeAgo(iso)}）</span>`;
+const countsText = () => '採購'+rows.length+'／許願'+wishes.length+'／已購'+purchases.length+'／比價'+compares.length;
+
+/* 要上傳的內容：文字資料＋上傳時間（圖片只留在本機） */
+function syncPayload(){
+  return { savedAt:new Date().toISOString(), budget, rows:stripImages(rows), wishes:stripImages(wishes), purchases, compares:stripCompareImages(compares) };
+}
+/* 每種同步方式各自的紀錄：{ up:上次上傳時間, down:上次下載時間, downFrom:下載到的資料是何時上傳的 } */
+function readSyncLog(kind){ try{ return JSON.parse(localStorage.getItem('sync-log-'+kind)||'{}'); }catch(e){ return {}; } }
+function writeSyncLog(kind, patch){
+  const log={ ...readSyncLog(kind), ...patch };
+  try{ localStorage.setItem('sync-log-'+kind, JSON.stringify(log)); }catch(e){}
+  renderSyncMeta(kind);
+}
+function renderSyncMeta(kind){
+  const el=document.getElementById(kind==='gs'?'gsSyncMeta':'syncMeta'); if(!el) return;
+  const log=readSyncLog(kind), parts=[];
+  if(log.up) parts.push('<span>這台上次上傳：'+whenHtml(log.up)+'</span>');
+  if(log.down) parts.push('<span>上次下載：'+whenHtml(log.down)+'，拿到的是 '
+    + (log.downFrom ? '<b>'+fmtDateTime(log.downFrom)+'</b> 上傳的資料' : '舊版上傳、沒有記錄時間的資料') + '</span>');
+  el.innerHTML=parts.join('');
+}
+/* 下載前的確認視窗：先講清楚雲端那份是什麼時候上傳的 */
+function confirmDownload(rec){
+  const when = rec.savedAt
+    ? fmtDateTime(rec.savedAt)+'（'+timeAgo(rec.savedAt)+'）'
+    : '不明（上次是舊版網頁上傳的，沒有記錄時間；下次上傳後就會有）';
+  const n = k => Array.isArray(rec[k]) ? rec[k].length : 0;
+  return confirm('雲端資料上傳於：'+when
+    + '\n內容：採購'+n('rows')+'／許願'+n('wishes')+'／已購'+n('purchases')+'／比價'+n('compares')
+    + '\n\n下載後會覆蓋這台裝置目前的資料。確定繼續？');
+}
+const downloadedText = rec => '下載成功 · 資料是 '+(rec.savedAt ? fmtDateTime(rec.savedAt)+' 上傳的' : '舊版上傳（無時間紀錄）');
+
 /* ══ 雲端同步 (JSONBin) ══ */
 const JBIN = 'https://api.jsonbin.io/v3';
 const getKey = () => document.getElementById('apiKeyInput').value.trim();
@@ -1586,7 +1640,7 @@ function jsonbinErrorHint(status, apiMsg){
 }
 document.getElementById('uploadBtn').addEventListener('click', async ()=>{
   const key=getKey(); if(!key) return;
-  const payload={budget,rows:stripImages(rows),wishes:stripImages(wishes),purchases,compares:stripCompareImages(compares)};
+  const payload=syncPayload();
   setSyncStatus('loading','上傳中…');
   try {
     let res;
@@ -1604,7 +1658,9 @@ document.getElementById('uploadBtn').addEventListener('click', async ()=>{
       let d={}; try{ d=await res.json(); }catch(_){}
       if(!res.ok) throw new Error(jsonbinErrorHint(res.status, d.message));
     }
-    setSyncStatus('ok','上傳成功（採購'+rows.length+'／許願'+wishes.length+'／已購'+purchases.length+'／比價'+compares.length+'）');
+    setSyncStatus('ok','上傳成功 · '+fmtDateTime(payload.savedAt));
+    writeSyncLog('jb', { up:payload.savedAt });
+    toast('已上傳（'+countsText()+'）· '+fmtDateTime(payload.savedAt));
   } catch(e){
     const msg=friendlyNetworkError(e);
     setSyncStatus('err','上傳失敗（點「上傳」重試）');
@@ -1622,7 +1678,7 @@ document.getElementById('downloadBtn').addEventListener('click', async ()=>{
     if(!res.ok) throw new Error(jsonbinErrorHint(res.status, d.message));
     const rec=d.record;
     if(!rec||!Array.isArray(rec.rows)) throw new Error('雲端資料格式不正確（缺少 rows）。這個 Bin 可能不是本工具建立的，請確認 Bin ID。');
-    if(!confirm(`下載後將覆蓋目前資料（${rec.rows.length} 筆）。確定繼續？`)){ setSyncStatus('idle','已取消'); return; }
+    if(!confirmDownload(rec)){ setSyncStatus('idle','已取消'); return; }
     rows=mergeLocalImages(rec.rows,rows); budget=parseFloat(rec.budget)||500000;
     if(Array.isArray(rec.wishes)) wishes=mergeLocalImages(rec.wishes,wishes);
     if(Array.isArray(rec.purchases)) purchases=rec.purchases;
@@ -1633,7 +1689,8 @@ document.getElementById('downloadBtn').addEventListener('click', async ()=>{
     buildWishTable(); persistWishes();
     buildPurchaseTable(); persistPurchases();
     buildCompare(); persistCompares();
-    setSyncStatus('ok','下載成功（採購'+rows.length+'／許願'+wishes.length+'／已購'+purchases.length+'／比價'+compares.length+'）');
+    setSyncStatus('ok', downloadedText(rec));
+    writeSyncLog('jb', { down:new Date().toISOString(), downFrom:rec.savedAt||'' });
     if(!Array.isArray(rec.purchases)) alert('提醒：這次下載的雲端資料裡沒有「已購買清單」。\n\n代表上次「上傳」的裝置是舊版本（已購清單是新功能）。請在有已購清單的裝置上重新整理頁面到最新版後，再按一次「上傳」。');
   } catch(e){
     const msg=friendlyNetworkError(e);
@@ -1675,7 +1732,8 @@ function gsErrorHint(e, status){
 }
 document.getElementById('gsUploadBtn').addEventListener('click', async () => {
   const url = getGsUrl(); if (!url) return;
-  const body = JSON.stringify({ budget, rows:stripImages(rows), wishes:stripImages(wishes), purchases, compares:stripCompareImages(compares) });
+  const payload = syncPayload();
+  const body = JSON.stringify(payload);
   setGsSyncStatus('loading', '上傳中…');
   try {
     const res = await fetch(url, {
@@ -1688,7 +1746,9 @@ document.getElementById('gsUploadBtn').addEventListener('click', async () => {
     const text = await res.text();
     let d; try { d = JSON.parse(text); } catch { d = {}; }
     if (d.ok === false) throw new Error('Apps Script 回報錯誤：'+(d.error||'伺服器錯誤')+'\n\n請確認貼入的程式碼與本頁提供的一致。');
-    setGsSyncStatus('ok', '上傳成功（採購'+rows.length+'／許願'+wishes.length+'／已購'+purchases.length+'／比價'+compares.length+'）');
+    setGsSyncStatus('ok', '上傳成功 · '+fmtDateTime(payload.savedAt));
+    writeSyncLog('gs', { up:payload.savedAt });
+    toast('已上傳到 Sheets（'+countsText()+'）· '+fmtDateTime(payload.savedAt));
   } catch (e) {
     setGsSyncStatus('err', '上傳失敗（點「上傳至 Sheets」重試）');
     alert('Google Sheets 上傳失敗\n\n' + gsErrorHint(e, e.httpStatus));
@@ -1703,7 +1763,7 @@ document.getElementById('gsDownloadBtn').addEventListener('click', async () => {
     let rec; try { rec = JSON.parse(await res.text()); } catch { throw new Error('回傳的不是有效資料。可能是 Web App URL 貼錯（回傳了網頁而非資料），或 Apps Script 程式碼不正確。'); }
     if (rec.error) throw new Error('Apps Script 回報錯誤：'+rec.error);
     if (!Array.isArray(rec.rows)) throw new Error('雲端還沒有資料，或資料格式不正確（缺少 rows）。請先按「上傳至 Sheets」建立一次資料。');
-    if (!confirm(`下載後將覆蓋目前資料（${rec.rows.length} 筆）。確定繼續？`)) { setGsSyncStatus('idle','已取消'); return; }
+    if (!confirmDownload(rec)) { setGsSyncStatus('idle','已取消'); return; }
     rows = mergeLocalImages(rec.rows,rows); budget = parseFloat(rec.budget) || 500000;
     if (Array.isArray(rec.wishes)) wishes = mergeLocalImages(rec.wishes,wishes);
     if (Array.isArray(rec.purchases)) purchases = rec.purchases;
@@ -1714,7 +1774,8 @@ document.getElementById('gsDownloadBtn').addEventListener('click', async () => {
     buildWishTable(); persistWishes();
     buildPurchaseTable(); persistPurchases();
     buildCompare(); persistCompares();
-    setGsSyncStatus('ok', '下載成功（採購'+rows.length+'／許願'+wishes.length+'／已購'+purchases.length+'／比價'+compares.length+'）');
+    setGsSyncStatus('ok', downloadedText(rec));
+    writeSyncLog('gs', { down:new Date().toISOString(), downFrom:rec.savedAt||'' });
     if(!Array.isArray(rec.purchases)) alert('提醒：這次下載的雲端資料裡沒有「已購買清單」。\n\n代表上次「上傳至 Sheets」的裝置是舊版本（已購清單是新功能）。請在有已購清單的裝置上重新整理頁面到最新版後，再按一次「上傳至 Sheets」。');
   } catch (e) {
     setGsSyncStatus('err', '下載失敗（點「從 Sheets 下載」重試）');
@@ -1731,6 +1792,7 @@ document.getElementById('copyGsScriptBtn').addEventListener('click', () => {
 });
 document.getElementById('gsUrlInput').value = localStorage.getItem('gs-url') || '';
 updateGsBtns();
+renderSyncMeta('jb'); renderSyncMeta('gs');
 
 /* ══ Export ══ */
 document.getElementById('exportBtn').addEventListener('click', async ()=>{
