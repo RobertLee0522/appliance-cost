@@ -337,6 +337,18 @@
   th.sorted.asc .sort-ind::before { content:'▲'; }
   th.sorted.desc .sort-ind::before { content:'▼'; }
   /* 採購表「還要付」欄 */
+  /* 已購買清單下方的結算 */
+  .settle { margin:14px 0 0 auto; max-width:460px; padding:14px 16px 12px; border:0.5px solid var(--border2); border-radius:var(--radius); background:var(--bg2); font-variant-numeric:tabular-nums; }
+  .settle-title { font-size:13px; font-weight:700; margin-bottom:6px; }
+  .settle-row { display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:5px 0; font-size:13px; color:var(--text2); }
+  .settle-row[hidden] { display:none; }
+  .settle-row small { display:block; font-size:10.5px; color:var(--text3); }
+  .settle-row b { flex-shrink:0; font-size:14px; font-weight:700; color:var(--text); }
+  .settle-row.total, .settle-row.grand { border-top:1.5px solid var(--border2); margin-top:4px; padding-top:9px; color:var(--text); font-weight:650; }
+  .settle-row.total b { font-size:17px; }
+  .settle-row.grand { border-top-style:double; border-top-width:3px; }
+  .settle-row.grand b { font-size:20px; letter-spacing:-0.3px; }
+  .settle-note { margin-top:6px; font-size:11px; color:var(--text3); line-height:1.6; }
   .tf-link { color:inherit; text-decoration:none; }
   .tf-link:hover { color:var(--text); text-decoration:underline; }
   .stat-note { font-size:11px; color:var(--text3); white-space:nowrap; }
@@ -887,7 +899,7 @@
         <tbody id="purchaseBody"></tbody>
         <tfoot>
           <tr>
-            <td colspan="5"><div class="tf-label">合計</div></td>
+            <td colspan="5"><div class="tf-label">各欄合計</div></td>
             <td><div class="tf-total" id="purchaseTotalCell" style="text-align:right;font-size:14px;">NT$0</div></td>
             <td><div class="tf-total c-paid" id="purchaseDepositCell" style="text-align:right;font-size:14px;">NT$0</div></td>
             <td><div class="tf-total c-refund" id="purchaseRefundCell" style="text-align:right;font-size:14px;">NT$0</div></td>
@@ -897,6 +909,19 @@
           </tr>
         </tfoot>
       </table>
+    </div>
+
+    <!-- 結算：一步一步算到實際付了多少、全部付完總共多少 -->
+    <div class="settle" id="purchaseSettle">
+      <div class="settle-title">🧮 結算</div>
+      <div class="settle-row"><span>已付訂金合計</span><b id="stDeposit">NT$0</b></div>
+      <div class="settle-row"><span>扣掉 退費<small>廠商退回給你的錢</small></span><b class="c-refund" id="stRefund">NT$0</b></div>
+      <div class="settle-row"><span>加上 加收<small>額外多付給廠商的錢</small></span><b class="c-extra" id="stExtra">NT$0</b></div>
+      <div class="settle-row total"><span>實際已付款</span><b class="c-paid" id="stPaid">NT$0</b></div>
+      <div class="settle-row"><span>還沒付的尾款</span><b class="c-owe" id="stOwe">NT$0</b></div>
+      <div class="settle-row" id="stOverRow" hidden><span>付超過的錢<small>廠商應該退你</small></span><b class="c-refund" id="stOver">NT$0</b></div>
+      <div class="settle-row grand"><span>全部付完，總共花費</span><b id="stGrand">NT$0</b></div>
+      <div class="settle-note" id="stNote"></div>
     </div>
   </div>
 
@@ -1045,7 +1070,7 @@ function doPost(e) {
 </div>
 
 <script>
-const APP_VERSION = 'v3.10';
+const APP_VERSION = 'v3.11';
 document.getElementById('appVersion').textContent = APP_VERSION;
 const LS = { ROWS:'ar-v3', BUDGET:'ab-v3' };
 const BASE = 'https://jsonblob.com/api/jsonBlob';
@@ -2165,6 +2190,30 @@ function setRemainCell(el, sub, paid){
   else                   { el.textContent='✓ 已付清';                  el.classList.add('c-paid'); }
 }
 
+/* 結算：已付訂金 − 退費 ＋ 加收 ＝ 實際已付款；再加上還沒付的尾款 ＝ 全部付完總共花費 */
+function renderSettle({ total, rawDeposit, refund, extraCharge }){
+  let owe=0, over=0, inCost=0, outCost=0;
+  purchases.forEach(p=>{
+    const o=owedOf(p);
+    if(o>0) owe+=o; else over-=o;                     /* 逐筆算：付超過的那筆不會抵掉別筆的尾款 */
+    const cost=netPaid(p)+Math.max(0,o);
+    if(purchaseRowId(p)) inCost+=cost; else outCost+=cost;
+  });
+  const paid=rawDeposit-refund+extraCharge;
+  const set=(id,txt)=>{ document.getElementById(id).textContent=txt; };
+  set('stDeposit', fmt(rawDeposit));
+  set('stRefund',  '− '+fmt(refund));
+  set('stExtra',   '＋ '+fmt(extraCharge));
+  set('stPaid',    fmt(paid));
+  set('stOwe',     '＋ '+fmt(owe));
+  document.getElementById('stOverRow').hidden = !(over>0);
+  set('stOver',    fmt(over));
+  set('stGrand',   fmt(paid+owe));
+  set('stNote', '對照：總價合計 '+fmt(total)+' − 退費 '+fmt(refund)+' ＋ 加收 '+fmt(extraCharge)
+    + (over>0 ? '（另有付超過 '+fmt(over)+'）' : '')
+    + '。其中採購表內 '+fmt(inCost)+'、採購表外 '+fmt(outCost)+'。');
+}
+
 function updatePurchaseTotals(){
   let total=0, deposit=0, rawDeposit=0, refund=0, extraCharge=0, remainAll=0;
   purchases.forEach(p=>{
@@ -2183,6 +2232,7 @@ function updatePurchaseTotals(){
   document.getElementById('purchaseRefundCell').textContent      = signed('＋',refund);
   document.getElementById('purchaseExtraChargeCell').textContent = signed('−',extraCharge);
   setRemainCell(document.getElementById('purchaseRemainCell'), total, rawDeposit);
+  renderSettle({ total, rawDeposit, refund, extraCharge });
   document.getElementById('purchaseGrandTotal').textContent  = fmt(total);
   document.getElementById('purchasePaidTotal').textContent   = fmt(deposit);
   document.getElementById('purchaseRemainTotal').textContent = fmt(remainAll);
